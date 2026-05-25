@@ -1,0 +1,45 @@
+' Copyright (C) 2026  kgbook
+'
+' This library is free software; you can redistribute it and/or
+' modify it under the terms of the GNU Lesser General Public
+' License as published by the Free Software Foundation; either
+' version 2.1 of the License, or (at your option) any later version.
+'
+' This library is distributed in the hope that it will be useful,
+' but WITHOUT ANY WARRANTY; without even the implied warranty of
+' MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+' Lesser General Public License for more details.
+
+@startuml
+title xdebug Architecture
+
+actor "nc client" as Nc
+
+package "demo app" {
+  component "xdebug_demo" as Demo
+  component "PlayerModule" as Player
+  component "EncoderModule" as Encoder
+}
+
+package "xdebug" {
+  component "DebugServer" as Server
+  component "TCP Event Loop" as Loop
+  component "CommandParser" as Parser
+  component "Command Registry" as Registry
+  interface "DebugModule" as Module
+}
+
+Nc --> Loop : TCP text lines
+Demo --> Server : start/register modules
+Player --> Server : register in ctor\nunregister in dtor
+Encoder --> Server : register in ctor\nunregister in dtor
+Server --> Loop : owns worker thread
+Loop --> Parser : parse line
+Loop --> Registry : dispatch command
+Registry --> Module : module command
+Player ..|> Module
+Encoder ..|> Module
+Registry --> Loop : response text
+Loop --> Nc : response
+
+@enduml

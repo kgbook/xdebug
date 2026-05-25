@@ -1,0 +1,62 @@
+' Copyright (C) 2026  kgbook
+'
+' This library is free software; you can redistribute it and/or
+' modify it under the terms of the GNU Lesser General Public
+' License as published by the Free Software Foundation; either
+' version 2.1 of the License, or (at your option) any later version.
+'
+' This library is distributed in the hope that it will be useful,
+' but WITHOUT ANY WARRANTY; without even the implied warranty of
+' MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+' Lesser General Public License for more details.
+
+@startuml
+title xdebug Core UML
+
+class DebugServer {
+  +instance(): DebugServer&
+  +start(host: string, port: uint16): bool
+  +stop(): void
+  +isRunning(): bool
+  +registerCommand(name, handler, help): bool
+  +registerModule(module: DebugModule*): bool
+  +unregisterModule(name): bool
+  +unregisterModule(module: DebugModule*): bool
+}
+
+interface DebugModule {
+  +name(): string
+  +help(): string
+  +handle(request: CommandRequest): CommandResult
+}
+
+class CommandRequest {
+  +line: string
+  +tokens: vector<string>
+  +context: CommandContext
+}
+
+class CommandResult {
+  +status: CommandStatus
+  +output: string
+  +ok(text): CommandResult
+  +error(text): CommandResult
+  +close(text): CommandResult
+}
+
+class CommandContext {
+  +peerAddress: string
+  +peerPort: uint16
+}
+
+class PlayerModule
+class EncoderModule
+
+DebugServer o-- "non-owning *" DebugModule
+DebugModule <|.. PlayerModule
+DebugModule <|.. EncoderModule
+DebugModule ..> CommandRequest
+DebugModule ..> CommandResult
+CommandRequest o-- CommandContext
+
+@enduml
