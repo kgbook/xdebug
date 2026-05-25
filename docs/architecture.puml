@@ -33,8 +33,13 @@ Nc --> Loop : TCP text lines
 Demo --> Server : start/register modules
 Player --> Server : register in ctor\nunregister in dtor
 Encoder --> Server : register in ctor\nunregister in dtor
+note right of "demo app"
+  ctor = constructor
+  dtor = destructor
+end note
 Server --> Loop : owns worker thread
 Loop --> Parser : parse line
+Parser --> Loop : tokens / parse error
 Loop --> Registry : dispatch command
 Registry --> Module : module command
 Player ..|> Module

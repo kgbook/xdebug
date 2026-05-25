@@ -47,10 +47,10 @@ build/demo/xdebug_demo
 ## Run Demo
 
 ```bash
-./build/demo/xdebug_demo --port 59695
+./build/demo/xdebug_demo
 ```
 
-The demo binds `xdebug::kDefaultHost:xdebug::kDefaultPort` by default (`0.0.0.0:59695`), so it accepts connections through any local IPv4 interface.
+The demo binds `<xdebug::kDefaultHost>:<xdebug::kDefaultPort>` by default (`0.0.0.0:59695`), so it accepts connections through any local IPv4 interface.
 
 Local loopback:
 
