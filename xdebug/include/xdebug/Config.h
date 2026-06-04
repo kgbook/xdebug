@@ -18,9 +18,9 @@
 
 namespace xdebug {
 
-inline constexpr const char* kDefaultHost = "0.0.0.0";
-inline constexpr std::uint16_t kDefaultPort = 59695;
-inline constexpr int kMinTcpPort = 1;
-inline constexpr int kMaxTcpPort = 65535;
+static const char* const kDefaultHost = "0.0.0.0";
+static const std::uint16_t kDefaultPort = 59695;
+static const int kMinTcpPort = 1;
+static const int kMaxTcpPort = 65535;
 
 } // namespace xdebug

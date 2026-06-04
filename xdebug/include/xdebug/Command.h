@@ -14,6 +14,7 @@
 
 #pragma once
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -39,6 +40,9 @@ struct CommandRequest {
 struct CommandResult {
     CommandStatus status = CommandStatus::Ok;
     std::string output;
+
+    CommandResult() = default;
+    CommandResult(CommandStatus resultStatus, std::string resultOutput);
 
     static CommandResult ok(std::string text);
     static CommandResult error(std::string text);

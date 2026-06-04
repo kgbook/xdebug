@@ -18,16 +18,19 @@
 
 namespace xdebug {
 
+CommandResult::CommandResult(CommandStatus resultStatus, std::string resultOutput)
+    : status(resultStatus), output(std::move(resultOutput)) {}
+
 CommandResult CommandResult::ok(std::string text) {
-    return {CommandStatus::Ok, std::move(text)};
+    return CommandResult(CommandStatus::Ok, std::move(text));
 }
 
 CommandResult CommandResult::error(std::string text) {
-    return {CommandStatus::Error, std::move(text)};
+    return CommandResult(CommandStatus::Error, std::move(text));
 }
 
 CommandResult CommandResult::close(std::string text) {
-    return {CommandStatus::CloseSession, std::move(text)};
+    return CommandResult(CommandStatus::CloseSession, std::move(text));
 }
 
 } // namespace xdebug

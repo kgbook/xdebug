@@ -237,8 +237,8 @@ private:
             std::vector<pollfd> fds;
             fds.push_back({listenFd_, POLLIN, 0});
             fds.push_back({wakeReadFd_, POLLIN, 0});
-            for (const auto& [fst, snd] : clients) {
-                fds.push_back({fst, POLLIN, 0});
+            for (std::map<int, Client>::const_iterator it = clients.begin(); it != clients.end(); ++it) {
+                fds.push_back({it->first, POLLIN, 0});
             }
 
             int ready = ::poll(fds.data(), fds.size(), -1);
@@ -267,8 +267,8 @@ private:
             }
         }
 
-        for (auto& [fst, snd] : clients) {
-            closeFd(snd.fd);
+        for (std::map<int, Client>::iterator it = clients.begin(); it != clients.end(); ++it) {
+            closeFd(it->second.fd);
         }
         clients.clear();
     }
@@ -310,13 +310,13 @@ private:
             std::string line = client.inputBuffer.substr(0, newlinePos + 1);
             client.inputBuffer.erase(0, newlinePos + 1);
 
-            auto [status, output] = executeLine(client, trimLineTerminators(std::move(line)));
-            if (!sendAll(fd, ensureTrailingNewline(std::move(output)))) {
+            CommandResult result = executeLine(client, trimLineTerminators(std::move(line)));
+            if (!sendAll(fd, ensureTrailingNewline(std::move(result.output)))) {
                 closeClient(clients, fd);
                 return;
             }
 
-            if (status == CommandStatus::CloseSession) {
+            if (result.status == CommandStatus::CloseSession) {
                 closeClient(clients, fd);
                 return;
             }
@@ -471,7 +471,7 @@ DebugServer& DebugServer::instance() {
     return server;
 }
 
-DebugServer::DebugServer() : impl_(std::make_unique<Impl>()) {}
+DebugServer::DebugServer() : impl_(new Impl) {}
 
 DebugServer::~DebugServer() = default;
 
