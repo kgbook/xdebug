@@ -28,7 +28,7 @@ xdebug/src/            library implementation
 demo/                  standalone xdebug_demo app
 docs/                  markdown and PlantUML documentation
 CMakeLists.txt         workspace entrypoint
-xdebug/CMakeLists.txt  builds libxdebug.so
+xdebug/CMakeLists.txt  builds libxdebug.so and libxdebug.a
 demo/CMakeLists.txt    builds xdebug_demo
 ```
 

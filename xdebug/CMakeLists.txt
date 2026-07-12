@@ -16,25 +16,40 @@ project(xdebug VERSION 0.1.0 LANGUAGES CXX)
 
 find_package(Threads REQUIRED)
 
-add_library(xdebug SHARED
+option(XDEBUG_BUILD_SHARED "Build the xdebug shared library" ON)
+option(XDEBUG_BUILD_STATIC "Build the xdebug static library" ON)
+
+set(XDEBUG_SOURCES
     src/Command.cpp
     src/CommandParser.cpp
     src/DebugServer.cpp
 )
 
-target_include_directories(xdebug
-    PUBLIC
-        ${CMAKE_CURRENT_SOURCE_DIR}/include
-    PRIVATE
-        ${CMAKE_CURRENT_SOURCE_DIR}/src
-)
+function(xdebug_configure_target target)
+    target_include_directories(${target}
+        PUBLIC
+            ${CMAKE_CURRENT_SOURCE_DIR}/include
+        PRIVATE
+            ${CMAKE_CURRENT_SOURCE_DIR}/src
+    )
 
-target_link_libraries(xdebug PUBLIC Threads::Threads)
+    target_link_libraries(${target} PUBLIC Threads::Threads)
 
-set_target_properties(xdebug PROPERTIES
-    OUTPUT_NAME xdebug
-    SUFFIX ".so"
-    LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/xdebug
-    ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/xdebug
-    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/xdebug
-)
+    set_target_properties(${target} PROPERTIES
+        OUTPUT_NAME xdebug
+        LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/xdebug
+        ARCHIVE_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/xdebug
+        RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/xdebug
+    )
+endfunction()
+
+if(XDEBUG_BUILD_SHARED)
+    add_library(xdebug SHARED ${XDEBUG_SOURCES})
+    xdebug_configure_target(xdebug)
+endif()
+
+if(XDEBUG_BUILD_STATIC)
+    add_library(xdebug_static STATIC ${XDEBUG_SOURCES})
+    set_target_properties(xdebug_static PROPERTIES POSITION_INDEPENDENT_CODE ON)
+    xdebug_configure_target(xdebug_static)
+endif()
