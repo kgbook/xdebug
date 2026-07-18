@@ -34,6 +34,14 @@ function(xdebug_configure_target target)
     )
 
     target_link_libraries(${target} PUBLIC Threads::Threads)
+    if(WIN32)
+        target_link_libraries(${target} PUBLIC ws2_32)
+        target_compile_definitions(${target} PRIVATE
+            WIN32_LEAN_AND_MEAN
+            _WIN32_WINNT=0x0602)
+        set_target_properties(${target} PROPERTIES
+            WINDOWS_EXPORT_ALL_SYMBOLS ON)
+    endif()
 
     set_target_properties(${target} PROPERTIES
         OUTPUT_NAME xdebug

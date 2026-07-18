@@ -14,7 +14,8 @@
 
 # xdebug
 
-`xdebug` is a lightweight TCP text-command debug service for native C++ programs.
+`xdebug` is a lightweight, cross-platform TCP text-command debug service for
+native C++ programs on POSIX systems and Windows.
 
 It is designed for embedded and media-service debugging: link either `libxdebug.so` or `libxdebug.a`, register module commands in the module owner's constructor, start one process-wide debug server, and inspect or change runtime state with tools such as `nc` or `telnet`.
 
@@ -26,9 +27,12 @@ It is designed for embedded and media-service debugging: link either `libxdebug.
 - Plain line-based TCP command protocol
 - Default listener: `xdebug::kDefaultHost:xdebug::kDefaultPort` (`0.0.0.0:59695`)
 - Multi-interface support: loopback, Ethernet, Wi-Fi, and other reachable IPv4 interfaces
+- Native readiness/wakeup backends: `poll` + pipe on POSIX and `WSAPoll` + UDP
+  wakeup sockets on Windows
 - CMake builds:
   - `libxdebug.so`
   - `libxdebug.a`
+  - `xdebug.dll` / `xdebug.lib` on Windows
   - `xdebug_demo`
 
 ## Build

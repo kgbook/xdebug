@@ -19,20 +19,29 @@
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
+#include <climits>
 #include <cstring>
 #include <map>
 #include <mutex>
-#include <poll.h>
 #include <sstream>
 #include <stdexcept>
-#include <sys/socket.h>
 #include <thread>
-#include <unistd.h>
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
+#endif
 
 namespace xdebug {
 namespace {
@@ -40,20 +49,63 @@ namespace {
 constexpr int kBacklog = 16;
 constexpr std::size_t kReadBufferSize = 4096;
 
-void closeFd(int& fd) {
-    if (fd >= 0) {
+#if defined(_WIN32)
+using SocketHandle = SOCKET;
+using PollDescriptor = WSAPOLLFD;
+constexpr SocketHandle kInvalidSocket = INVALID_SOCKET;
+#else
+using SocketHandle = int;
+using PollDescriptor = pollfd;
+constexpr SocketHandle kInvalidSocket = -1;
+#endif
+
+bool initializeSockets() {
+#if defined(_WIN32)
+    static std::once_flag once;
+    static bool initialized = false;
+    std::call_once(once, [] {
+        WSADATA data{};
+        initialized = ::WSAStartup(MAKEWORD(2, 2), &data) == 0;
+    });
+    return initialized;
+#else
+    return true;
+#endif
+}
+
+bool interruptedSocketCall() {
+#if defined(_WIN32)
+    return ::WSAGetLastError() == WSAEINTR;
+#else
+    return errno == EINTR;
+#endif
+}
+
+void closeFd(SocketHandle& fd) {
+    if (fd != kInvalidSocket) {
+#if defined(_WIN32)
+        ::closesocket(fd);
+#else
         ::close(fd);
-        fd = -1;
+#endif
+        fd = kInvalidSocket;
     }
 }
 
-bool sendAll(int fd, const std::string& text) {
+bool sendAll(SocketHandle fd, const std::string& text) {
     const char* data = text.data();
     std::size_t remaining = text.size();
     while (remaining > 0) {
+#if defined(_WIN32)
+        const int requested = static_cast<int>(
+            remaining > INT_MAX ? INT_MAX : remaining);
+        const int sent = ::send(fd, data, requested, 0);
+        if (sent == SOCKET_ERROR) {
+#else
         const ssize_t sent = ::send(fd, data, remaining, 0);
         if (sent < 0) {
-            if (errno == EINTR) {
+#endif
+            if (interruptedSocketCall()) {
                 continue;
             }
             return false;
@@ -65,6 +117,79 @@ bool sendAll(int fd, const std::string& text) {
         remaining -= static_cast<std::size_t>(sent);
     }
     return true;
+}
+
+bool setReuseAddress(SocketHandle fd) {
+    constexpr int reuse = 1;
+#if defined(_WIN32)
+    return ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR,
+                        reinterpret_cast<const char*>(&reuse), sizeof(reuse)) == 0;
+#else
+    return ::setsockopt(fd, SOL_SOCKET, SO_REUSEADDR,
+                        &reuse, sizeof(reuse)) == 0;
+#endif
+}
+
+bool createWakePair(SocketHandle& receiver, SocketHandle& sender) {
+#if defined(_WIN32)
+    receiver = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (receiver == kInvalidSocket) return false;
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (::bind(receiver, reinterpret_cast<sockaddr*>(&address), sizeof(address)) != 0) {
+        closeFd(receiver);
+        return false;
+    }
+    int addressLength = sizeof(address);
+    if (::getsockname(receiver, reinterpret_cast<sockaddr*>(&address),
+                      &addressLength) != 0) {
+        closeFd(receiver);
+        return false;
+    }
+    sender = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (sender == kInvalidSocket ||
+        ::connect(sender, reinterpret_cast<sockaddr*>(&address),
+                  sizeof(address)) != 0) {
+        closeFd(sender);
+        closeFd(receiver);
+        return false;
+    }
+    return true;
+#else
+    int descriptors[2] = {-1, -1};
+    if (::pipe(descriptors) != 0) return false;
+    receiver = descriptors[0];
+    sender = descriptors[1];
+    return true;
+#endif
+}
+
+int pollDescriptors(std::vector<PollDescriptor>& descriptors) {
+#if defined(_WIN32)
+    return ::WSAPoll(descriptors.data(),
+                     static_cast<ULONG>(descriptors.size()), -1);
+#else
+    return ::poll(descriptors.data(), descriptors.size(), -1);
+#endif
+}
+
+void wakeSocket(SocketHandle fd) {
+    constexpr char wake = 1;
+#if defined(_WIN32)
+    (void)::send(fd, &wake, sizeof(wake), 0);
+#else
+    (void)::write(fd, &wake, sizeof(wake));
+#endif
+}
+
+void drainWakeSocket(SocketHandle fd) {
+    char buffer[64] = {0};
+#if defined(_WIN32)
+    (void)::recv(fd, buffer, sizeof(buffer), 0);
+#else
+    (void)::read(fd, buffer, sizeof(buffer));
+#endif
 }
 
 std::string ensureTrailingNewline(std::string text) {
@@ -93,14 +218,16 @@ public:
         if (running_) {
             return true;
         }
-
-        int listenFd = ::socket(AF_INET, SOCK_STREAM, 0);
-        if (listenFd < 0) {
+        if (!initializeSockets()) {
             return false;
         }
 
-        constexpr int reuse = 1;
-        if (::setsockopt(listenFd, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse)) < 0) {
+        SocketHandle listenFd = ::socket(AF_INET, SOCK_STREAM, 0);
+        if (listenFd == kInvalidSocket) {
+            return false;
+        }
+
+        if (!setReuseAddress(listenFd)) {
             closeFd(listenFd);
             return false;
         }
@@ -123,8 +250,9 @@ public:
             return false;
         }
 
-        int wakePipe[2] = {-1, -1};
-        if (::pipe(wakePipe) < 0) {
+        SocketHandle wakeReadFd = kInvalidSocket;
+        SocketHandle wakeWriteFd = kInvalidSocket;
+        if (!createWakePair(wakeReadFd, wakeWriteFd)) {
             closeFd(listenFd);
             return false;
         }
@@ -132,8 +260,8 @@ public:
         host_ = bindHost;
         port_ = bindPort;
         listenFd_ = listenFd;
-        wakeReadFd_ = wakePipe[0];
-        wakeWriteFd_ = wakePipe[1];
+        wakeReadFd_ = wakeReadFd;
+        wakeWriteFd_ = wakeWriteFd;
         running_ = true;
         worker_ = std::thread([this] { eventLoop(); });
         return true;
@@ -146,9 +274,8 @@ public:
                 return;
             }
             running_ = false;
-            // One byte is enough to wake poll(); the value is not a command.
-            constexpr char wake = 1;
-            (void)::write(wakeWriteFd_, &wake, sizeof(wake));
+            // One byte is enough to wake the platform poller.
+            wakeSocket(wakeWriteFd_);
         }
 
         if (worker_.joinable()) {
@@ -219,7 +346,7 @@ public:
 
 private:
     struct Client {
-        int fd = -1;
+        SocketHandle fd = kInvalidSocket;
         std::string peerAddress;
         std::uint16_t peerPort = 0;
         std::string inputBuffer;
@@ -231,19 +358,20 @@ private:
     };
 
     void eventLoop() {
-        std::map<int, Client> clients;
+        std::map<SocketHandle, Client> clients;
 
         while (running_) {
-            std::vector<pollfd> fds;
+            std::vector<PollDescriptor> fds;
             fds.push_back({listenFd_, POLLIN, 0});
             fds.push_back({wakeReadFd_, POLLIN, 0});
-            for (std::map<int, Client>::const_iterator it = clients.begin(); it != clients.end(); ++it) {
+            for (std::map<SocketHandle, Client>::const_iterator it = clients.begin();
+                 it != clients.end(); ++it) {
                 fds.push_back({it->first, POLLIN, 0});
             }
 
-            int ready = ::poll(fds.data(), fds.size(), -1);
+            int ready = pollDescriptors(fds);
             if (ready < 0) {
-                if (errno == EINTR) {
+                if (interruptedSocketCall()) {
                     continue;
                 }
                 break;
@@ -267,17 +395,23 @@ private:
             }
         }
 
-        for (std::map<int, Client>::iterator it = clients.begin(); it != clients.end(); ++it) {
+        for (std::map<SocketHandle, Client>::iterator it = clients.begin();
+             it != clients.end(); ++it) {
             closeFd(it->second.fd);
         }
         clients.clear();
     }
 
-    void acceptClient(std::map<int, Client>& clients) const {
+    void acceptClient(std::map<SocketHandle, Client>& clients) const {
         sockaddr_in clientAddress{};
+#if defined(_WIN32)
+        int addressLength = sizeof(clientAddress);
+#else
         socklen_t addressLength = sizeof(clientAddress);
-        int clientFd = ::accept(listenFd_, reinterpret_cast<sockaddr*>(&clientAddress), &addressLength);
-        if (clientFd < 0) {
+#endif
+        SocketHandle clientFd = ::accept(
+            listenFd_, reinterpret_cast<sockaddr*>(&clientAddress), &addressLength);
+        if (clientFd == kInvalidSocket) {
             return;
         }
 
@@ -289,14 +423,18 @@ private:
         (void)sendAll(clientFd, "xdebug ready. type 'help' for commands.\n");
     }
 
-    void readClient(std::map<int, Client>& clients, int fd) {
+    void readClient(std::map<SocketHandle, Client>& clients, SocketHandle fd) {
         const auto it = clients.find(fd);
         if (it == clients.end()) {
             return;
         }
 
         char buffer[kReadBufferSize] = {0};
+#if defined(_WIN32)
+        const int received = ::recv(fd, buffer, sizeof(buffer), 0);
+#else
         const ssize_t received = ::recv(fd, buffer, sizeof(buffer), 0);
+#endif
         if (received <= 0) {
             closeClient(clients, fd);
             return;
@@ -439,7 +577,8 @@ private:
         return oss.str();
     }
 
-    static void closeClient(std::map<int, Client>& clients, int fd) {
+    static void closeClient(std::map<SocketHandle, Client>& clients,
+                            SocketHandle fd) {
         const auto it = clients.find(fd);
         if (it == clients.end()) {
             return;
@@ -449,17 +588,16 @@ private:
     }
 
     void drainWakePipe() const {
-        char buffer[64] = {0};
-        (void)::read(wakeReadFd_, buffer, sizeof(buffer));
+        drainWakeSocket(wakeReadFd_);
     }
 
     mutable std::mutex lifecycleMutex_;
     mutable std::mutex registryMutex_;
     std::atomic<bool> running_{false};
     std::thread worker_;
-    int listenFd_ = -1;
-    int wakeReadFd_ = -1;
-    int wakeWriteFd_ = -1;
+    SocketHandle listenFd_ = kInvalidSocket;
+    SocketHandle wakeReadFd_ = kInvalidSocket;
+    SocketHandle wakeWriteFd_ = kInvalidSocket;
     std::string host_ = kDefaultHost;
     std::uint16_t port_ = kDefaultPort;
     std::map<std::string, CommandEntry> commands_;
